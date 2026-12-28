@@ -5,6 +5,8 @@
 
 #include <new>
 
+#include "loops.h"
+
 namespace machines {
 
 using namespace enaga;
@@ -21,13 +23,7 @@ void Tape::hear(const float *left, const float *right, int frames, bool playing,
     forget_ = false;
     // As it is heard with MASTER where it starts, whatever it is at, through a limiter like the output's.
     constexpr float volume = 70 * .0092f;
-    float peak = 0;
-    for (int i = 0; i < frames; i++) {
-        const float a = dsp::abs(left[i]), b = dsp::abs(right[i]);
-        peak = a > peak ? a : peak;
-        peak = b > peak ? b : peak;
-    }
-    peak *= volume;
+    const float peak = trn_peak(left, right, frames) * volume;
     still_ = peak > 1e-4f || playing ? 0 : still_ + uint32_t(frames);
     // Silence isn't kept, or an hour of it would push out what was played before.
     if (still_ > 96000 && !recording()) { asleep_ = true; played_ = false; return; }
@@ -38,14 +34,7 @@ void Tape::hear(const float *left, const float *right, int frames, bool playing,
     envelope_ = peak > envelope_ ? peak : envelope_ * .996f;
     const float want = volume * (envelope_ > .8f ? .8f / envelope_ : 1), step = (want - gain_) / float(frames);
     uint8_t *to = ring_ + (at_ & (kRing - 1)) * uint32_t(kFrame);       // a block never runs over the end: both are powers of two
-    for (int i = 0; i < frames; i++) {
-        gain_ += step;
-        for (int c = 0; c < 2; c++) {
-            const int32_t v = int32_t(dsp::soft_clip((c ? right : left)[i] * gain_) * 8388000.0f);
-            to[0] = uint8_t(v); to[1] = uint8_t(v >> 8); to[2] = uint8_t(v >> 16);
-            to += 3;
-        }
-    }
+    gain_ = trn_tape(left, right, to, frames, gain_, step);
     at_ = at_ + uint32_t(frames);
 }
 

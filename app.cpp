@@ -13,6 +13,7 @@
 #include "draw.hpp"
 #include "files.hpp"
 #include "kept.hpp"
+#include "loops.h"
 #include "plate.hpp"
 #include "poster.hpp"
 #include "press.hpp"
@@ -267,20 +268,10 @@ public:
         tape_.hear(left, right, int(frames), player_.playing(), player_.bars() != bars);
         // A limiter: the level follows peaks at once and lets go over a third of a second.
         const float volume = float(player_.state.global[kMaster]) * .0092f;
-        float peak = 0;
-        for (uint32_t i = 0; i < frames; i++) {
-            const float a = enaga::dsp::abs(left[i]), b = enaga::dsp::abs(right[i]);
-            peak = a > peak ? a : peak;
-            peak = b > peak ? b : peak;
-        }
-        peak *= volume;
+        const float peak = trn_peak(left, right, int(frames)) * volume;
         envelope_ = peak > envelope_ ? peak : envelope_ * .996f;
         const float want = volume * (envelope_ > .8f ? .8f / envelope_ : 1), step = (want - gain_) / float(frames);
-        for (uint32_t i = 0; i < frames; i++) {
-            gain_ += step;
-            out[2 * i] = enaga::dsp::soft_clip(left[i] * gain_);
-            out[2 * i + 1] = enaga::dsp::soft_clip(right[i] * gain_);
-        }
+        gain_ = trn_limit(left, right, out, int(frames), gain_, step);
         const uint32_t took = cycles() - from, phase = g_blocks & 7;
         if (took > g_phase_max[phase]) g_phase_max[phase] = took;
         g_phase_sum[phase] = g_phase_sum[phase] + took / 16;

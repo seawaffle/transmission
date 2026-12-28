@@ -8,7 +8,14 @@
       "thumbnail": "docs/screens/machine.png",
       "documentation": "https://github.com/seawaffle/transmission/blob/main/docs/MANUAL.md",
       "summary": "Eight impossible machines through one shared bitrate.",
-      "description": "Eight machines ring, crumble and compete for one small bitrate. Deal a new set, let it run, or open a track and shape it. F5 starts and stops; F1 + OK deals all eight; F6 opens the space they are in; F1 + F6 is for playing by hand."
+      "description": "Eight machines ring, crumble and compete for one small bitrate. Deal a new set, let it run, or open a track and shape it. F5 starts and stops; F1 + OK deals all eight; F6 opens the space they are in; F1 + F6 is for playing by hand.",
+      "build": {
+        "cl6x": {
+          "loops.ti.c": [
+            "--fp_reassoc=off"
+          ]
+        }
+      }
     }
   ]
 }

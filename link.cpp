@@ -2,7 +2,7 @@
 
 #include <enaga/string.h>
 
-#include "four.hpp"
+#include "loops.h"
 
 namespace machines {
 
@@ -43,30 +43,10 @@ int Link::feel(const Track &t, const Number *in, int count, float age, Number *o
     float point = h.point + t.sway.point;
     point = point < 0 ? 0 : point > 1.5f ? 1.5f : point;
     const float gone = h.ring > 0 ? age * 1.4427f / h.ring : 0;                 // halvings at the lowest pitch
-    const float first = dsp::log2(up);
-    float octave[Copy::kLoudest + 3], power[Copy::kLoudest + 3], value[Copy::kLoudest + 3];    // room for a last four that isn't full
-    int full = count;
-    for (int i = 0; i < count; i++) {
-        const float o = (float(in[i].bin) + .5f) * up > 1 ? octaves_[in[i].bin] + first : 0;
-        // A hard mallet turns about a point two octaves up, so it is brighter without being much louder.
-        const float tilt = hard > 0 ? hard * (o - 2.2f) : hard * o;
-        octave[i] = o;
-        power[i] = (tilt > 1.2f ? 1.2f : tilt) - gone * (1 + h.dull * o);
-        value[i] = in[i].value;
-    }
-    for (; full & 3; full++) octave[full] = power[full] = value[full] = 0;
-    for (int i = 0; i < full; i += 4) (Four::at(value + i) * exp2(Four::at(power + i))).to(value + i);
-    if (point > 0) {
-        const float reach = .5f * point;
-        float over[Copy::kLoudest + 3];
-        for (int i = 0; i < count; i++) over[i] = (float(in[i].bin) + .5f) * up;
-        for (int i = count; i < full; i++) over[i] = 0;
-        for (int i = 0; i < full; i += 4) (Four::at(value + i) * sin_turns((Four::at(over + i) - 1) * reach + .25f)).to(value + i);
-    }
-    if (h.beat > 0) {
-        const float turned = .5f * h.beat * age;
-        for (int i = 0; i < full; i += 4) (Four::at(value + i) * sin_turns((Four::at(octave + i) * .3f + 1) * turned + .25f)).to(value + i);
-    }
+    float value[Copy::kLoudest];
+    static_assert(sizeof(Number) == sizeof(trn_number) && Copy::kLoudest <= 96, "loops.ti.c");
+    trn_feel(reinterpret_cast<const trn_number *>(in), count, octaves_, up, dsp::log2(up), hard, gone, h.dull, point > 0, .5f * point, h.beat > 0,
+             .5f * h.beat * age, value);
     int made = 0;
     for (int i = 0; i < count; i++) {
         const int at = int((float(in[i].bin) + .5f) * ratio);

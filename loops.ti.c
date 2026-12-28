@@ -92,3 +92,152 @@ void trn_grain_edge_mono(float *restrict left, int n, float s, float c, float ds
     fall *= gl;
     EDGE(ONE)
 }
+
+/* ---- Playing: each as the loop it replaced, the same arithmetic in the same order. ---- */
+
+void trn_dct4_in(const float *restrict in, const float *restrict tw, float *restrict re, float *restrict im, int n) {
+    const int m = n / 2;
+    for (int i = 0; i < m; i++) {                       /* (a + ib)(c - is) */
+        const float a = in[2 * i], b = in[n - 1 - 2 * i], c = tw[2 * i], s = tw[2 * i + 1];
+        re[i] = a * c + b * s;
+        im[i] = b * c - a * s;
+    }
+}
+
+#define PUT(k, x, y) do { \
+        const float px = (x), py = (y), pc = tw[2 * (k)], ps = tw[2 * (k) + 1]; \
+        out[2 * (k)] = g * (px * pc + py * ps); \
+        out[n - 1 - 2 * (k)] = -g * (py * pc - px * ps); \
+    } while (0)
+
+void trn_dct4_out(const float *restrict re, const float *restrict im, const float *restrict tw, float *restrict out,
+                  int n, float g) {
+    const int m = n / 2;
+    PUT(0, re[0], im[0]);
+    PUT(m / 2, re[1], im[1]);
+    for (int k = 1; k < m / 2; k++) {
+        const float ar = re[2 * k], ai = re[2 * k + 1], br = im[2 * k], bi = im[2 * k + 1];
+        PUT(k, ar - bi, ai + br);
+        PUT(m - k, ar + bi, br - ai);
+    }
+}
+
+void trn_fold(const float *restrict in, const float *restrict w, float *restrict fold, int n) {
+    const int h = n / 2;
+    for (int i = 0; i < h; i++) {
+        fold[i] = -in[n + h - 1 - i] * w[h + i] - in[n + h + i] * w[h - 1 - i];
+        fold[h + i] = in[i] * w[i] - in[n - 1 - i] * w[n - 1 - i];
+    }
+}
+
+void trn_unfold(const float *restrict half, const float *restrict w, float *restrict out, int n) {
+    const int h = n / 2;
+    const float *restrict p = half, *restrict q = half + h;
+    for (int i = 0; i < h; i++) {
+        out[i] = q[i] * w[i];
+        out[h + i] = -q[h - 1 - i] * w[h + i];
+        out[n + i] = -p[h - 1 - i] * w[n - 1 - i];
+        out[n + h + i] = -p[i] * w[h - 1 - i];
+    }
+}
+
+static inline float within(float v) { return v > 1.5f ? 1.5f : v < -1.5f ? -1.5f : v; }
+
+void trn_space_turn(const float *restrict a, const float *restrict c, const float *restrict d,
+                    const float *restrict numbers, float *restrict t0, float *restrict t1, float *restrict t2, int from,
+                    int to, const float *restrict keep, float *restrict energy) {
+    const float k0 = keep[0], k1 = keep[1], k2 = keep[2];
+    float e0 = energy[0], e1 = energy[1], e2 = energy[2];
+    for (int b = from; b < to; b++) {
+        const float x = a[b], y = c[b], z = d[b], all = (x + y + z) * (2.0f / 3), v = numbers[b] * .42f;
+        const float p = within(v + k0 * (x - all)), q = within(v + k1 * (y - all)), r = within(k2 * (z - all) - v);
+        t0[b] = p; t1[b] = q; t2[b] = r;
+        e0 += p * p; e1 += q * q; e2 += r * r;
+    }
+    energy[0] = e0; energy[1] = e1; energy[2] = e2;
+}
+
+void trn_space_out(const float *restrict a, const float *restrict c, const float *restrict d, float *restrict out0,
+                   float *restrict out1, int bins) {
+    for (int b = 0; b < bins; b++) {
+        const float x = a[b], y = c[b], z = d[b];
+        out0[b] = .8f * x + .6f * y - .15f * z;
+        out1[b] = .8f * x + .15f * y - .6f * z;
+    }
+}
+
+void trn_space_keys(const float *restrict from, const float *restrict ear, float mix, float *restrict size,
+                    float *restrict key, int bins) {
+    for (int b = 1; b < bins; b++) {
+        const float v = enaga_abs(from[b]) * mix;
+        size[b] = v;
+        key[b] = v * ear[b >> 2];
+    }
+}
+
+/* Four counts an octave over sixteen octaves, 8 and louder in the last and everything under them in the first. */
+float trn_space_least(const float *restrict size, const float *restrict key, int bins, int most) {
+    int count[64] = {0}, c = 63, all = 0;
+    for (int b = 1; b < bins; b++) {
+        int at = (int)(enaga_float_bits(key[b]) >> 21) - 457;
+        at = at < 0 ? 0 : at > 63 ? 63 : at;
+        count[at] += size[b] >= .004f;
+    }
+    for (; c > 0; c--) {
+        all += count[c];
+        if (all >= most) break;
+    }
+    return c > 0 ? enaga_bits_float((uint32_t)(c + 457) << 21) : 0;
+}
+
+void trn_feel(const trn_number *restrict in, int count, const float *restrict octaves, float up, float first,
+              float hard, float gone, float dull, int point, float reach, int beat, float turned,
+              float *restrict value) {
+    float octave[96], power[96];
+    for (int i = 0; i < count; i++) {
+        const int bin = in[i].bin;
+        const float o = ((float)bin + .5f) * up > 1 ? octaves[bin] + first : 0;
+        /* A hard mallet turns about a point two octaves up, so it is brighter without being much louder. */
+        const float tilt = hard > 0 ? hard * (o - 2.2f) : hard * o;
+        octave[i] = o;
+        power[i] = (tilt > 1.2f ? 1.2f : tilt) - gone * (1 + dull * o);
+    }
+    for (int i = 0; i < count; i++) value[i] = in[i].value * enaga_exp2(power[i]);
+    if (point)
+        for (int i = 0; i < count; i++)
+            value[i] = value[i] * enaga_sin_turns((((float)in[i].bin + .5f) * up - 1) * reach + .25f);
+    if (beat)
+        for (int i = 0; i < count; i++) value[i] = value[i] * enaga_sin_turns((octave[i] * .3f + 1) * turned + .25f);
+}
+
+float trn_peak(const float *restrict left, const float *restrict right, int frames) {
+    float peak = 0;
+    for (int i = 0; i < frames; i++) {
+        const float a = enaga_abs(left[i]), b = enaga_abs(right[i]);
+        peak = a > peak ? a : peak;
+        peak = b > peak ? b : peak;
+    }
+    return peak;
+}
+
+float trn_limit(const float *restrict left, const float *restrict right, float *restrict out, int frames, float gain,
+                float step) {
+    for (int i = 0; i < frames; i++) {
+        gain += step;
+        out[2 * i] = enaga_soft_clip(left[i] * gain);
+        out[2 * i + 1] = enaga_soft_clip(right[i] * gain);
+    }
+    return gain;
+}
+
+float trn_tape(const float *restrict left, const float *restrict right, uint8_t *restrict to, int frames, float gain,
+               float step) {
+    for (int i = 0; i < frames; i++) {
+        gain += step;
+        const int32_t l = (int32_t)(enaga_soft_clip(left[i] * gain) * 8388000.0f);
+        const int32_t r = (int32_t)(enaga_soft_clip(right[i] * gain) * 8388000.0f);
+        to[6 * i] = (uint8_t)l; to[6 * i + 1] = (uint8_t)(l >> 8); to[6 * i + 2] = (uint8_t)(l >> 16);
+        to[6 * i + 3] = (uint8_t)r; to[6 * i + 4] = (uint8_t)(r >> 8); to[6 * i + 5] = (uint8_t)(r >> 16);
+    }
+    return gain;
+}

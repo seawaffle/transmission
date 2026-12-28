@@ -3,6 +3,8 @@
 #include <enaga/dsp.hpp>
 #include <enaga/string.h>
 
+#include "loops.h"
+
 namespace machines {
 
 using namespace enaga;
@@ -11,7 +13,6 @@ namespace {
 // From a sound to its own numbers played back is about five slots, so the outputs are taken that much early.
 constexpr int kLate = 5;
 constexpr float kFull = 40;                             // the energy above which it is held down
-inline float within(float v) { return v > 1.5f ? 1.5f : v < -1.5f ? -1.5f : v; }
 }
 
 bool Space::init() {
@@ -65,22 +66,18 @@ void Space::turn() {
         keep[i] = tame_ * (seconds_ > 0 ? dsp::exp2(-9.966f * float(length_[i]) * .010667f / seconds_) : 1);
         dark[i] = dsp::exp2(-.02f * dsp::exp2(.6f * dsp::log2(float(length_[i]))));       // it loses a little of the top each trip
     }
-    for (int b = 0; b < kBins; b++) {
-        const float a = y[0][b], c = y[1][b], d = y[2][b], all = (a + c + d) * (2.0f / 3), v = numbers_[b] * .42f;
-        if (b == 2) for (float &k : keep) k *= 1.25f;   // the bottom two went at .8
-        if (b == 0) for (float &k : keep) k *= .8f;
-        if (b && b % 32 == 0) { keep[0] *= dark[0]; keep[1] *= dark[1]; keep[2] *= dark[2]; }
-        const float p = within(v + keep[0] * (a - all)), q = within(v + keep[1] * (c - all)), r = within(keep[2] * (d - all) - v);
-        to[0][b] = p; to[1][b] = q; to[2][b] = r;
-        energy[0] += p * p; energy[1] += q * q; energy[2] += r * r;
+    // The bottom two bins go at .8, and it loses a little more of the top every 32.
+    for (float &k : keep) k *= .8f;
+    trn_space_turn(y[0], y[1], y[2], numbers_, to[0], to[1], to[2], 0, 2, keep, energy);
+    for (float &k : keep) k *= 1.25f;
+    trn_space_turn(y[0], y[1], y[2], numbers_, to[0], to[1], to[2], 2, 32, keep, energy);
+    for (int b = 32; b < kBins; b += 32) {
+        keep[0] *= dark[0]; keep[1] *= dark[1]; keep[2] *= dark[2];
+        trn_space_turn(y[0], y[1], y[2], numbers_, to[0], to[1], to[2], b, b + 32 < kBins ? b + 32 : kBins, keep, energy);
     }
     memset(to[0] + kBins, 0, (kSize - kBins) * 4); memset(to[1] + kBins, 0, (kSize - kBins) * 4); memset(to[2] + kBins, 0, (kSize - kBins) * 4);
     for (int i = 0; i < kLines; i++) l[i] = at(i, tap[i]);
-    for (int b = 0; b < kBins; b++) {
-        const float a = l[0][b], c = l[1][b], d = l[2][b];
-        out_[0][b] = .8f * a + .6f * c - .15f * d;
-        out_[1][b] = .8f * a + .15f * c - .6f * d;
-    }
+    trn_space_out(l[0], l[1], l[2], out_[0], out_[1], kBins);
     // Never dying away and always fed, it would only grow.
     const float full = energy[0] + energy[1] + energy[2];
     tame_ = full > kFull ? tame_ * .97f : tame_ + (1 - tame_) * .1f;
@@ -89,14 +86,15 @@ void Space::turn() {
 
 // One side's strongest to the ear, for the link to choose from.
 void Space::choose(int side, const float *ear, bool room) {
-    static float key[kWet];
+    static float key[kWet], size[kBins], loud[kBins];
     const int most = room ? kWet : 20;
     const float *from = out_[side];
     int n = 0;
+    trn_space_keys(from, ear, mix_, size, loud, kBins);
+    const float least = trn_space_least(size, loud, kBins, most);       // as many as wanted are at least this loud: the rest needn't be tried
     for (int b = 1; b < kBins; b++) {
-        const float v = dsp::abs(from[b]) * mix_;
-        if (v < .004f) continue;
-        const float k = v * ear[b >> 2];
+        if (size[b] < .004f || loud[b] < least) continue;
+        const float k = loud[b];
         if (n == most && k <= key[n - 1]) continue;
         int p = n < most ? n++ : n - 1;
         for (; p > 0 && key[p - 1] < k; p--) { key[p] = key[p - 1]; wet_[side][p] = wet_[side][p - 1]; }

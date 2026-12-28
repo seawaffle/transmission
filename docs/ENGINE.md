@@ -346,7 +346,7 @@ Anything new that is made in the background must stop as often.
 
 Only `loops.ti.c` is built by cl6x, with Enaga's block functions (`complex_fft`, `enaga_mix`, `enaga_add`, `enaga_clear`); GCC builds the rest. Enaga's `docs/api.md` says GCC pipelines no
 loop that multiplies floats, and that the same loop is 2 to 10 times faster by cl6x. How to write one is there under "Writing inner loops for cl6x": plain C in a `*.ti.c` file, no branches inside.
-A grain's loop was moved on 28 December; the playing code below is still to do, and its gains are estimates. The shares are measured (`tools/where.py`, 26 December, emulator, give or take half a point).
+A grain's loop and the playing code's were moved on 28 December. All figures are the emulator's.
 
 **1. Making sounds: done for `grain`.** This is the wait after a deal, a remake or a modulator's other ways, so it is what a player would notice. Before:
 
@@ -372,28 +372,42 @@ the same took 8.2 s. `Outline::make` is the largest part of what is left.
 new "H" lines on 28 December, and a saved set's copies can keep a different number here and there. Rendered through the link (`tools/listen.py`), the median second was 119 dB below the sound in difference,
 levels stayed within 1 dB, and two passages of twenty-four came out as other takes of the same thing: a FAULT set and SPACE on HOLD, where small differences feed back.
 
-**2. Playing** (`tools/where.py`). Shares of the processor; the audio's whole load was 22 % in MODS and 27 % in MAX.
+**2. Playing: done on 28 December,** and every sample is as it was: `tests/same.cpp` gives the same "H" lines for all 270 runs. Each of these in `loops.ti.c` is the loop it replaced, with the same
+arithmetic in the same order, and cl6x pipelines every one (`build_app.py --loops`; `--fp_reassoc=off` in `enaga-app.json` keeps it from reordering the sums):
 
-| Function | MODS | MAX | |
+| Was in | Now | |
+|---|---|---|
+| `Mdct::dct4`, `forward`, `inverse` | `trn_dct4_in`, `trn_dct4_out`, `trn_fold`, `trn_unfold` | 3 to 7 cycles a step |
+| `Space::turn` | `trn_space_turn`, `trn_space_out` | A stretch of bins at a time, so that what changes at bins 0, 2 and every 32nd is outside the loop |
+| `Space::choose` | `trn_space_keys`, `trn_space_least` | Every bin's loudness in one loop. Then a count by quarter octaves finds a loudness that enough bins reach, and only those are put in order |
+| `Link::feel` | `trn_feel` | The loops before the numbers are put in order. `four.hpp` is no longer used by the app; its test still holds it to Enaga's functions |
+| `Tape::hear`, `Machines::audio` | `trn_peak`, `trn_tape`, `trn_limit` | The peak, the limiter and the 24-bit packing |
+
+BENCH on the emulator, before and after, in % of a block:
+
+| Case | Peak | Mean | 99 % under |
 |---|---|---|---|
-| `Space::choose`, `space.cpp` | 3.4 | 4.2 | The sizes of all bins in one loop, then the insertion only for those over the last one kept |
-| `Mdct::dct4`, `inverse`, `forward`, `codec.cpp` | 3.7 | 4.0 | Plain loops, the easiest to move. `put` reads and writes from both ends |
-| `Link::feel` and its `sin_turns`, `link.cpp` | 1.2 | 4.5 | Little on average, but **35 of the 60 % at MAX's peak**. The loops before the insertion sort; `four.hpp` isn't needed then |
-| `Space::turn`, `space.cpp` | 1.6 | 1.6 | The two loops over bins; take the `if`s on `b` out by going 32 bins at a time |
-| `Tape::hear`, `tape.cpp` | 1.5 | 1.6 | The peak, then the 24-bit packing |
-| `Machines::audio`, `app.cpp` | 1.0 | 1.2 | Its loop over the block |
-| `Link::slot` | 0.6 | 1.3 | Branchy: leave it in GCC |
+| DEFLT | 28.5 to 13.8 | 12.4 to 7.2 | 25.5 to 11.3 |
+| BUSY | 31.2 to 20.9 | 16.8 to 10.0 | 25.7 to 15.1 |
+| WIDE | 34.1 to 25.8 | 20.9 to 12.7 | 28.5 to 20.0 |
+| MODS | 37.9 to 28.7 | 22.1 to 13.7 | 31.2 to 22.0 |
+| MAX | 34.0 to 24.2 | 20.9 to 14.3 | 27.9 to 18.4 |
 
-If these went three times faster, MODS would come down from 22 % to about 14 %. For the peak, `feel` matters most.
+With the codec's loops moved, the saved set and its six scenes of part 1 are made in 2.6 s. What is left while playing is mostly Enaga's own `complex_fft`, `Space::choose`'s putting in order, `Link::slot`
+(branchy: left to GCC) and, while STALL is held, `Player::stall`.
 
-**3. Not a job for cl6x:** `same_sound` takes 2 % of the processor, in the main loop and not in the audio, because every track is compared every frame. A flag set when a track changes would do away with it.
+**Two things that were slower, so they aren't in:** putting `choose`'s numbers in with a binary search and `memmove`, and a `memcmp` at the top of `same_sound`. Enaga's `memmove` and `memcmp` go a byte at a time:
+MODS' peak went from 29 to 46 % with them.
 
-**How to check.** `tests/same.cpp` before and after: the playing code should give the same "H" lines. Add a test that holds each new C function to the old loop, as `tests/four.cpp` does. `build_app.py --loops` says
-whether each loop was pipelined and at how many cycles. Then BENCH, on the emulator and on a unit. Someone without cl6x must still be able to build: GCC takes `*.ti.c` too, slowly, so build and run the tests with `ENAGA_TI_CGT=none` as well.
+**3. `same_sound`** was 2 % of the processor, in the main loop and not in the audio, because every track is compared every frame. It now sees first whether anything differs at all, which is a quarter of that
+while nothing is being modulated. A flag set when a track changes would do away with the rest.
+
+**How to check a change here.** `tests/same.cpp` before and after: the playing code must give the same "H" lines. `build_app.py --loops` says whether each loop was pipelined and at how many cycles.
+Then BENCH, on the emulator and on a unit. Someone without cl6x must still be able to build: GCC takes `*.ti.c` too, slowly, so build and run the tests with `ENAGA_TI_CGT=none` as well.
 
 ## Measured, on the emulator only
 
-Before the changes of 26 December, so the worst blocks are lower now. 24 December, SPACE on at its starting settings unless it says otherwise. No overruns anywhere.
+Before the changes of 26 and 28 December, so the load is lower now: see BENCH's figures under "For TI's compiler". 24 December, SPACE on at its starting settings unless it says otherwise. No overruns anywhere.
 
 | | Audio, average | Worst block | A frame of the screen |
 |---|---|---|---|

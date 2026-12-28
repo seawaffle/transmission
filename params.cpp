@@ -112,7 +112,11 @@ Trick trick(const TrackState &t, int tempo) { return {t.v[kTrick], float(span_of
 int root_of(int pitch) { return pitch / 12 * 12; }
 
 bool same_sound(const TrackState &a, const TrackState &b) {
-    if (a.seed != b.seed || a.works != b.works || root_of(a.v[kPitch]) != root_of(b.v[kPitch])) return false;
+    if (a.seed != b.seed || a.works != b.works) return false;
+    int apart = 0;                                      // nearly always nothing is: it is asked of every track every frame
+    for (int i = 0; i < kParams; i++) apart |= a.v[i] ^ b.v[i];
+    if (!apart) return true;
+    if (root_of(a.v[kPitch]) != root_of(b.v[kPitch])) return false;
     for (int i = 0; i < kParams; i++) if (i != kPitch && rendered(i) && a.v[i] != b.v[i]) return false;
     return true;
 }
