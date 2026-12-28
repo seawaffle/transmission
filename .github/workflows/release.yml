@@ -1,6 +1,7 @@
 # On a version tag (git tag v0.1.0, then git push origin v0.1.0): runs the tests, builds the app with the SDK of the
 # Enaga release enaga-app.json names, and attaches it to the tag's GitHub release as TRANSMISSION.ENA. Enaga's template
-# workflow, with the tests. Started by hand (Actions, Release, Run workflow) it does all but publish.
+# workflow, with the tests and TI's compiler: loops.ti.c is the inner loops, much slower built by GCC.
+# Started by hand (Actions, Release, Run workflow) it does all but publish.
 name: Release
 
 on:
@@ -10,6 +11,12 @@ on:
 
 permissions:
   contents: write
+
+env:
+  # TI's installer, a public download, pinned by its SHA-256: the one Enaga's own release workflow uses.
+  CGT_VERSION: 8.5.0.LTS
+  CGT_URL: https://dr-download.ti.com/software-development/ide-configuration-compiler-or-debugger/MD-vqU2jj6ibH/8.5.0.LTS/ti_cgt_c6000_8.5.0.LTS_linux-x64_installer.bin
+  CGT_SHA256: 772511aa92dc36bd32622aad754c08797cefd8973bfd6c7bc1ceeb784955b37c
 
 jobs:
   release:
@@ -32,8 +39,25 @@ jobs:
       - name: Test
         run: python3 -B "$SDK/tools/host_test.py" .
 
+      - name: Restore TI's compiler
+        id: cgt
+        uses: actions/cache@v6
+        with:
+          path: ~/ti
+          key: ti-cgt-c6000-${{ env.CGT_VERSION }}-${{ env.CGT_SHA256 }}
+
+      - name: Download and install TI's compiler
+        if: steps.cgt.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/cgt-installer.bin" "$CGT_URL"
+          echo "$CGT_SHA256  $RUNNER_TEMP/cgt-installer.bin" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/cgt-installer.bin"
+          "$RUNNER_TEMP/cgt-installer.bin" --mode unattended --prefix "$HOME/ti"
+
       - name: Build
         run: |
+          export ENAGA_TI_CGT="$HOME/ti/ti-cgt-c6000_${CGT_VERSION}"
+          test -x "$ENAGA_TI_CGT/bin/cl6x"      # without it the build would fall back to GCC and say nothing
           python3 -B "$SDK/tools/release_app.py" -o dist
           sha256sum dist/*
 

@@ -3,6 +3,8 @@
 #include <enaga/dsp.hpp>
 #include <enaga/string.h>
 
+#include "loops.h"
+
 namespace machines {
 
 using namespace enaga;
@@ -119,24 +121,16 @@ void grain(double t, float f, int length, float level, float gl, float gr, float
     const float offset = float(double(first) - at);     // samples from the grain's start to the first one drawn
     const float turn = float(double(f) / kRate), inv = 1.0f / float(length);
     const float angle = offset * turn;
-    float s = dsp::sin_turns(angle), c = dsp::cos_turns(angle);
+    const float s = dsp::sin_turns(angle), c = dsp::cos_turns(angle);
     const float ds = dsp::sin_turns(turn), dc = dsp::cos_turns(turn);
-    float fall = level * dsp::exp(-3.2f * offset * inv);
+    const float fall = level * dsp::exp(-3.2f * offset * inv);
     const float step = dsp::exp(-3.2f * inv), drive = 1 + 8 * edge, trim = 1 - .4f * edge;
     const int n = first + length > frames ? frames - first : length;
-    float x = offset;
-    for (int i = 0; i < n; i++) {
-        float z = s;
-        if (edge > 0) z = dsp::tanh(drive * z) * trim;
-        z *= minf(1.0f, 2 * x * turn) * fall * (1 - x * inv);
-        left[first + i] += z * gl;
-        if (right != left) right[first + i] += z * gr;
-        const float s1 = s * dc + c * ds;
-        c = c * dc - s * ds;
-        s = s1;
-        fall *= step;
-        x += 1;
-    }
+    if (edge > 0) {
+        if (right != left) trn_grain_edge(left + first, right + first, n, s, c, ds, dc, fall, step, offset, turn, inv, gl, gr, drive, trim);
+        else trn_grain_edge_mono(left + first, n, s, c, ds, dc, fall, step, offset, turn, inv, gl, drive, trim);
+    } else if (right != left) trn_grain(left + first, right + first, n, s, c, ds, dc, fall, step, offset, turn, inv, gl, gr);
+    else trn_grain_mono(left + first, n, s, c, ds, dc, fall, step, offset, turn, inv, gl);
 }
 
 }  // namespace

@@ -202,6 +202,7 @@ Until 23 December the shape was found by tracing rays through a solid, at about 
 |---|---|
 | `codec` | The MDCT |
 | `machine` | Bodies, movement, grains, bounces |
+| `loops.ti.c` | A grain's samples, in plain C for TI's compiler: see "For TI's compiler" |
 | `copy` | Loudest numbers, stickiness, damage |
 | `link` | Touch, budget, hunger, held effects, rebuild |
 | `space` | SPACE: the echo that becomes a room |
@@ -279,6 +280,7 @@ Until 23 December the shape was found by tracing rays through a solid, at about 
 | `trick` | SPILL, BLOOM and HANG last as long as they should, every way out of a HANG, CHANCE, DEPTH, and dealing them |
 | `pads` | DRAIN and STALL let go on the beat, with nothing changed afterwards; FLOOD and STARVE go where they are aimed |
 | `four` | Four at a time gives what one at a time gives, to the last bit |
+| `loops` | A grain in four chains against the one loop it replaced: within -90 dB of the grain's level, -80 dB with EDGE |
 | `same` | A fingerprint of the sound over 270 runs, to compare before and after work on speed |
 | `bench` | BENCH: the figures add up, every case can be played, the file has them all, and the set in hand comes back, also when it is stopped or there is no card |
 | `roam` | A minute still, then half to double, slowly; a hand stops it; not while stopped nor wide open |
@@ -340,13 +342,13 @@ While the worker runs, the main loop (keys, screen, lights) waits until it calls
 38 ms between two looks at the keys, and a quick tap could be missed. `Render::work` now stops within both and goes on from there; the sound is the same to the last bit. Over nine deals the longest is 25 ms.
 Anything new that is made in the background must stop as often.
 
-## For TI's compiler (cl6x): to do
+## For TI's compiler (cl6x)
 
-All of the app's own code is built by GCC today; only Enaga's block functions come built by cl6x (`complex_fft`, `enaga_mix`, `enaga_add`, `enaga_clear`). Enaga's `docs/api.md` says GCC pipelines no
+Only `loops.ti.c` is built by cl6x, with Enaga's block functions (`complex_fft`, `enaga_mix`, `enaga_add`, `enaga_clear`); GCC builds the rest. Enaga's `docs/api.md` says GCC pipelines no
 loop that multiplies floats, and that the same loop is 2 to 10 times faster by cl6x. How to write one is there under "Writing inner loops for cl6x": plain C in a `*.ti.c` file, no branches inside.
-Nothing has been tried yet: cl6x couldn't be downloaded where this was written. The gains below are estimates. The shares are measured (`tools/where.py`, 26 December, emulator, give or take half a point).
+A grain's loop was moved on 28 December; the playing code below is still to do, and its gains are estimates. The shares are measured (`tools/where.py`, 26 December, emulator, give or take half a point).
 
-**1. Making sounds** (`tools/where.py making`). This is the wait after a deal, a remake or a modulator's other ways, so it is what a player would notice.
+**1. Making sounds: done for `grain`.** This is the wait after a deal, a remake or a modulator's other ways, so it is what a player would notice. Before:
 
 | Function | Of the processor meanwhile | |
 |---|---|---|
@@ -355,9 +357,20 @@ Nothing has been tried yet: cl6x couldn't be downloaded where this was written. 
 | `Mdct::forward`, `Mdct::dct4` | 4 % | Shared with playing, below |
 | `Copy::make` | 1.5 % | |
 
-`grain` carries its sine, cosine and fall from one sample to the next, which holds a pipeline to about 8 cycles a sample. Running four such chains four samples apart gets past that, but rounds
-differently in the last bits, so `tests/same.cpp` will then differ. Check instead that the sounds are the same to about -100 dB. Give the loop with `edge` (a `tanh`) its own version, and one for mono,
-rather than branches. Without the four chains it can stay exact.
+`grain` carried its sine, cosine and fall from one sample to the next, which holds a pipeline to that chain's length: moved as it was, cl6x gave it 10 cycles a sample, and it stayed
+exact. Now it goes in four chains, four samples apart (`loops.ti.c`), with a version for mono and two for EDGE instead of branches:
+
+| | Cycles a sample, from `build_app.py --loops` |
+|---|---|
+| mono, stereo | 3, 4. Each chain's sine and cosine carry the fall, and the rise and taper are counted, which leaves six multiplications a sample |
+| with EDGE | about 23 to 26: 3.5 for the chains, which fill 256 samples at a time, and 19 to 22 for the loop that puts them through the `tanh`. As one loop it was 38 to 41 |
+
+**The same saved set and its six scenes (`tests/v1.trn`) were made in 3.2 s where they took 12.1 s,** on the emulator; start-up to all eight ready went from 3.45 s to 1.35 s. Built by GCC alone
+the same took 8.2 s. `Outline::make` is the largest part of what is left.
+
+**It is no longer the same to the last bit.** Four chains round differently: a grain is within -91 dB of the old loop at its worst (the longest grains), -89.5 dB with EDGE. So `tests/same.cpp` gave
+new "H" lines on 28 December, and a saved set's copies can keep a different number here and there. Rendered through the link (`tools/listen.py`), the median second was 119 dB below the sound in difference,
+levels stayed within 1 dB, and two passages of twenty-four came out as other takes of the same thing: a FAULT set and SPACE on HOLD, where small differences feed back.
 
 **2. Playing** (`tools/where.py`). Shares of the processor; the audio's whole load was 22 % in MODS and 27 % in MAX.
 

@@ -59,6 +59,9 @@ enaga build .                                     # writes build/APP.ENA
 python3 -B ../enaga/tools/host_test.py .          # the tests, on the computer (--sanitize for ASan and UBSan)
 ```
 
+`loops.ti.c` holds the inner loops and is meant for TI's C6000 compiler (cl6x). Enaga's getting-started guide says how
+to set that up. Without it GCC builds them, and sounds take about two and a half times as long to be made.
+
 The tools below also need the SmplTrek emulator, its folder in `ENAGA_EMULATOR`, and expect this folder and `enaga`
 side by side (or Enaga's folder in `ENAGA`):
 
